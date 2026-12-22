@@ -54,29 +54,93 @@
       <section id="tg-auth-section" class="scanner-card" style="display: none; border-color: rgba(245, 158, 11, 0.4);">
         <div class="scanner-head">
           <h2 style="color: #fbbf24;">⚡ Connect Your Telegram Account (One-Time Setup)</h2>
-          <p>Your Telegram API ID & Hash are configured! Enter your phone number with country code (e.g. <code>+91...</code>) to receive the official Telegram OTP code and authorize search.</p>
-          <div style="background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 8px; padding: 10px 14px; margin-top: 10px; font-size: 0.88rem; color: #fde68a;">
-            💡 <strong>Zaroori Jankari:</strong> Telegram OTP ab SMS me <u>nahi</u> aata hai. OTP aapke official <strong>Telegram App</strong> ke andar "Telegram" service chat notification me aayega. Kripya apna Telegram app open karke check karein!
+          <p style="margin-bottom: 12px;">Render par Telegram aksar cloud IP se OTP block kar deta hai. Sabse aasan aur fast tarika <strong>📱 QR Code Scan</strong> hai (OTP ki zaroorat nahi padegi).</p>
+
+          <!-- Auth Method Tabs -->
+          <div id="auth-tabs" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px;">
+            <button type="button" class="auth-tab-btn" data-auth-tab="qr" style="padding: 8px 16px; border-radius: 8px; font-size: 0.86rem; font-weight: 700; cursor: pointer; background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.5);">
+              📱 QR Code Scan (Render Best)
+            </button>
+            <button type="button" class="auth-tab-btn" data-auth-tab="phone" style="padding: 8px 16px; border-radius: 8px; font-size: 0.86rem; font-weight: 600; cursor: pointer; background: rgba(15, 23, 42, 0.8); color: #94a3b8; border: 1px solid #1e293b;">
+              📞 Phone + OTP
+            </button>
+            <button type="button" class="auth-tab-btn" data-auth-tab="session" style="padding: 8px 16px; border-radius: 8px; font-size: 0.86rem; font-weight: 600; cursor: pointer; background: rgba(15, 23, 42, 0.8); color: #94a3b8; border: 1px solid #1e293b;">
+              🔑 Paste TG_SESSION
+            </button>
           </div>
         </div>
 
-        <div id="auth-step-phone" class="scan-bar" style="max-width: 550px; gap: 8px;">
-          <div class="input-wrap" style="flex: 1;">
-            <span class="input-prefix">📞</span>
-            <input type="text" id="tg-phone-inp" placeholder="+919876543210 (country code sath daalein)" autocomplete="tel">
+        <!-- TAB 1: QR Code Login -->
+        <div id="auth-panel-qr" style="display: block;">
+          <div style="display: flex; gap: 20px; align-items: center; flex-wrap: wrap; background: rgba(10, 16, 31, 0.8); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 12px; padding: 16px;">
+            <div style="background: #ffffff; border-radius: 10px; padding: 8px; width: 196px; height: 196px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+              <img id="tg-qr-img" src="" alt="Telegram QR" style="width: 180px; height: 180px; display: none; border-radius: 6px;">
+              <div id="tg-qr-placeholder" style="color: #475569; font-size: 0.82rem; text-align: center; padding: 10px;">QR loading...</div>
+            </div>
+            <div style="flex: 1; min-width: 240px;">
+              <h3 style="color: #38bdf8; margin: 0 0 8px 0; font-size: 1rem;">Bina OTP ke Instant Login (QR Scan)</h3>
+              <ol style="margin: 0 0 12px 18px; color: #cbd5e1; font-size: 0.86rem; line-height: 1.6;">
+                <li>Apne mobile me <strong>Telegram App</strong> kholein</li>
+                <li><strong>Settings → Devices → Link Desktop Device</strong> par click karein</li>
+                <li>Camera se yeh QR code scan karein — turant login ho jayega!</li>
+              </ol>
+              <button type="button" id="tg-qr-refresh-btn" class="btn-primary" style="height: 40px; padding: 0 18px; font-size: 0.85rem;">🔄 Refresh QR Code</button>
+            </div>
           </div>
-          <button type="button" id="tg-send-code-btn" class="btn-primary">Send Code</button>
         </div>
 
-        <div id="auth-step-code" class="scan-bar" style="display: none; max-width: 550px; margin-top: 12px; gap: 8px;">
-          <div class="input-wrap" style="flex: 1;">
-            <span class="input-prefix">🔑</span>
-            <input type="text" id="tg-otp-inp" placeholder="Enter 5-digit code received in Telegram app..." autocomplete="one-time-code">
+        <!-- TAB 2: Phone + OTP Login -->
+        <div id="auth-panel-phone" style="display: none;">
+          <div style="background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 0.85rem; color: #fde68a;">
+            💡 <strong>Note:</strong> Telegram OTP SMS me nahi aata, aapke <strong>Telegram App</strong> me "Telegram" chat me aayega. Agar Render par OTP nahi aa raha to <strong>QR Code Scan</strong> tab use karein.
           </div>
-          <button type="button" id="tg-verify-code-btn" class="btn-primary" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%);">Verify & Connect</button>
-          <button type="button" id="tg-change-phone-btn" style="background: #334155; color: #cbd5e1; border: 1px solid #475569; padding: 0 14px; border-radius: 8px; font-size: 0.85rem; cursor: pointer;">Change Phone</button>
+
+          <div id="auth-step-phone" class="scan-bar" style="max-width: 550px; gap: 8px; flex-wrap: wrap;">
+            <div class="input-wrap" style="flex: 1; min-width: 220px;">
+              <span class="input-prefix">📞</span>
+              <input type="text" id="tg-phone-inp" placeholder="+919876543210 (country code sath daalein)" autocomplete="tel">
+            </div>
+            <button type="button" id="tg-send-code-btn" class="btn-primary">Send Code</button>
+          </div>
+
+          <div id="auth-step-code" class="scan-bar" style="display: none; max-width: 650px; margin-top: 12px; gap: 8px; flex-wrap: wrap;">
+            <div class="input-wrap" style="flex: 1; min-width: 200px;">
+              <span class="input-prefix">🔑</span>
+              <input type="text" id="tg-otp-inp" placeholder="Enter 5-digit code from Telegram app..." autocomplete="one-time-code">
+            </div>
+            <button type="button" id="tg-verify-code-btn" class="btn-primary" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%);">Verify & Connect</button>
+            <button type="button" id="tg-resend-code-btn" style="display: none; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); padding: 0 14px; height: 52px; border-radius: 12px; font-size: 0.85rem; cursor: pointer;">Resend</button>
+            <button type="button" id="tg-change-phone-btn" style="background: #334155; color: #cbd5e1; border: 1px solid #475569; padding: 0 14px; height: 52px; border-radius: 12px; font-size: 0.85rem; cursor: pointer;">Change Phone</button>
+          </div>
         </div>
-        <div id="auth-status-msg" style="margin-top: 10px; font-size: 0.88rem; color: #94a3b8; line-height: 1.4;"></div>
+
+        <!-- TAB 3: Direct TG_SESSION Paste -->
+        <div id="auth-panel-session" style="display: none;">
+          <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 0.85rem; color: #bae6fd;">
+            💻 Agar cloud par OTP/QR me dikkat aaye, to apne PC ke terminal me <code>node login.js</code> chalakar <strong>TG_SESSION</strong> generate karein aur yahan paste kar dein:
+          </div>
+          <div class="scan-bar" style="max-width: 700px; gap: 8px; flex-wrap: wrap;">
+            <div class="input-wrap" style="flex: 1; min-width: 240px;">
+              <span class="input-prefix">🔐</span>
+              <input type="text" id="tg-session-inp" placeholder="Paste TG_SESSION string (e.g. 1BVtsOHwB...)" autocomplete="off">
+            </div>
+            <button type="button" id="tg-session-connect-btn" class="btn-primary" style="background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%);">Connect Session</button>
+          </div>
+        </div>
+
+        <!-- Shared 2FA Password Step (shown if account has Two-Step Verification) -->
+        <div id="auth-step-2fa" class="scan-bar" style="display: none; max-width: 600px; margin-top: 14px; gap: 8px; flex-wrap: wrap; background: rgba(129, 140, 248, 0.08); padding: 12px; border-radius: 12px; border: 1px solid rgba(129, 140, 248, 0.35);">
+          <div style="width: 100%; font-size: 0.84rem; color: #c7d2fe; margin-bottom: 4px;">
+            🛡️ <strong>2FA Password Required:</strong> Aapke Telegram par Two-Step Verification password laga hai. <span id="tg-2fa-hint" style="color: #fbbf24;"></span>
+          </div>
+          <div class="input-wrap" style="flex: 1; min-width: 220px;">
+            <span class="input-prefix">🔒</span>
+            <input type="password" id="tg-2fa-inp" placeholder="Enter your Telegram 2FA Cloud Password..." autocomplete="current-password">
+          </div>
+          <button type="button" id="tg-verify-2fa-btn" class="btn-primary" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%);">Unlock & Connect</button>
+        </div>
+
+        <div id="auth-status-msg" style="margin-top: 12px; font-size: 0.88rem; color: #94a3b8; line-height: 1.5;"></div>
       </section>
 
       <!-- 1b. Connected Account & Render Session Section (shown when connected) -->

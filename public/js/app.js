@@ -24,14 +24,37 @@ const tgConnectedSection = document.getElementById('tg-connected-section');
 const connectedPhoneDisplay = document.getElementById('connected-phone-display');
 const copySessionBtn = document.getElementById('copy-session-btn');
 const tgLogoutBtn = document.getElementById('tg-logout-btn');
+
+const authTabBtns = document.querySelectorAll('.auth-tab-btn');
+const authPanelQr = document.getElementById('auth-panel-qr');
+const authPanelPhone = document.getElementById('auth-panel-phone');
+const authPanelSession = document.getElementById('auth-panel-session');
+
+const tgQrImg = document.getElementById('tg-qr-img');
+const tgQrPlaceholder = document.getElementById('tg-qr-placeholder');
+const tgQrRefreshBtn = document.getElementById('tg-qr-refresh-btn');
+
 const authStepPhone = document.getElementById('auth-step-phone');
 const authStepCode = document.getElementById('auth-step-code');
 const tgPhoneInp = document.getElementById('tg-phone-inp');
 const tgOtpInp = document.getElementById('tg-otp-inp');
 const tgSendCodeBtn = document.getElementById('tg-send-code-btn');
 const tgVerifyCodeBtn = document.getElementById('tg-verify-code-btn');
+const tgResendCodeBtn = document.getElementById('tg-resend-code-btn');
 const tgChangePhoneBtn = document.getElementById('tg-change-phone-btn');
+
+const tgSessionInp = document.getElementById('tg-session-inp');
+const tgSessionConnectBtn = document.getElementById('tg-session-connect-btn');
+
+const authStep2fa = document.getElementById('auth-step-2fa');
+const tg2faHint = document.getElementById('tg-2fa-hint');
+const tg2faInp = document.getElementById('tg-2fa-inp');
+const tgVerify2faBtn = document.getElementById('tg-verify-2fa-btn');
+
 const authStatusMsg = document.getElementById('auth-status-msg');
+
+let activeAuthTab = 'qr';
+let qrPollTimer = null;
 
 // Bulk search elements
 const bulkSearchForm = document.getElementById('bulk-search-form');
@@ -116,15 +139,138 @@ function formatBioWithHighlights(bioText, highlightedTokens = []) {
   return safe;
 }
 
+// Safe JSON fetch helper (handles Render 502/504 HTML pages cleanly)
+async function safeJsonFetch(url, options = {}) {
+  const res = await fetch(url, options);
+  const text = await res.text();
+  try {
+    return { status: res.status, data: JSON.parse(text) };
+  } catch (e) {
+    throw new Error(`Server returned HTTP ${res.status} (Non-JSON). Please refresh or retry in a few seconds.`);
+  }
+}
+
+function stopQrPolling() {
+  if (qrPollTimer) {
+    clearInterval(qrPollTimer);
+    qrPollTimer = null;
+  }
+}
+
+function show2faPrompt(hint = '') {
+  stopQrPolling();
+  if (authStep2fa) authStep2fa.style.display = 'flex';
+  if (tg2faHint) {
+    tg2faHint.textContent = hint ? `(Hint: ${hint})` : '';
+  }
+  authStatusMsg.innerHTML = '<span style="color: #c7d2fe;">🛡️ 2FA Password required! Neeche apna Telegram Two-Step Verification password daalein.</span>';
+  if (tg2faInp) tg2faInp.focus();
+}
+
+function switchAuthTab(tabName) {
+  activeAuthTab = tabName;
+  authTabBtns.forEach(btn => {
+    const isActive = btn.dataset.authTab === tabName;
+    btn.style.background = isActive ? 'rgba(56, 189, 248, 0.2)' : 'rgba(15, 23, 42, 0.8)';
+    btn.style.color = isActive ? '#38bdf8' : '#94a3b8';
+    btn.style.borderColor = isActive ? 'rgba(56, 189, 248, 0.5)' : '#1e293b';
+    btn.style.fontWeight = isActive ? '700' : '600';
+  });
+
+  if (authPanelQr) authPanelQr.style.display = tabName === 'qr' ? 'block' : 'none';
+  if (authPanelPhone) authPanelPhone.style.display = tabName === 'phone' ? 'block' : 'none';
+  if (authPanelSession) authPanelSession.style.display = tabName === 'session' ? 'block' : 'none';
+
+  authStatusMsg.innerHTML = '';
+
+  if (tabName === 'qr') {
+    startQrAuthFlow();
+  } else {
+    stopQrPolling();
+  }
+}
+
+authTabBtns.forEach(btn => {
+  btn.addEventListener('click', () => switchAuthTab(btn.dataset.authTab));
+});
+
+async function startQrAuthFlow() {
+  stopQrPolling();
+  if (tgQrImg) tgQrImg.style.display = 'none';
+  if (tgQrPlaceholder) {
+    tgQrPlaceholder.style.display = 'block';
+    tgQrPlaceholder.textContent = 'Generating QR Code...';
+  }
+  if (tgQrRefreshBtn) tgQrRefreshBtn.disabled = true;
+  authStatusMsg.innerHTML = '<span style="color: #38bdf8;">⏳ Telegram servers se QR code generate kar rahe hain...</span>';
+
+  try {
+    const { data } = await safeJsonFetch('/api/tg-qr-start', { method: 'POST' });
+    if (data.status === 'authenticated' || data.isConnected) {
+      showToast('✓ Telegram connected!');
+      checkTgStatus();
+      return;
+    }
+    if (data.ok && data.qrImage) {
+      if (tgQrImg) {
+        tgQrImg.src = data.qrImage;
+        tgQrImg.style.display = 'block';
+      }
+      if (tgQrPlaceholder) tgQrPlaceholder.style.display = 'none';
+      authStatusMsg.innerHTML = '<span style="color: #4ade80;">📱 QR Code Ready! Apne Telegram App → Settings → Devices → Link Desktop Device se scan karein.</span>';
+
+      qrPollTimer = setInterval(async () => {
+        if (activeAuthTab !== 'qr') {
+          stopQrPolling();
+          return;
+        }
+        try {
+          const { data: poll } = await safeJsonFetch('/api/tg-qr-status');
+          if (poll.status === 'authenticated' || poll.isConnected) {
+            stopQrPolling();
+            showToast('✓ QR Login Successful!');
+            authStatusMsg.innerHTML = '✅ <strong>Connected!</strong> Telegram global keyword scanner ab active hai.';
+            setTimeout(checkTgStatus, 600);
+          } else if (poll.status === '2fa_required') {
+            show2faPrompt(poll.hint || '');
+          } else if (poll.qrImage && tgQrImg) {
+            tgQrImg.src = poll.qrImage;
+          } else if (poll.status === 'error' && poll.error) {
+            stopQrPolling();
+            authStatusMsg.innerHTML = `<span style="color: #f87171;">❌ ${esc(poll.error)}</span>`;
+          }
+        } catch (e) {
+          // Transient poll glitch - let next interval retry
+        }
+      }, 2500);
+    } else {
+      throw new Error(data.error || 'Failed to generate QR code');
+    }
+  } catch (err) {
+    if (tgQrPlaceholder) {
+      tgQrPlaceholder.style.display = 'block';
+      tgQrPlaceholder.textContent = 'QR load failed';
+    }
+    authStatusMsg.innerHTML = `<span style="color: #f87171;">❌ QR Error: ${esc(err.message)}</span>`;
+  } finally {
+    if (tgQrRefreshBtn) tgQrRefreshBtn.disabled = false;
+  }
+}
+
+if (tgQrRefreshBtn) {
+  tgQrRefreshBtn.addEventListener('click', startQrAuthFlow);
+}
+
 // Check Telegram MTProto auth status
 async function checkTgStatus() {
   try {
-    const res = await fetch('/api/tg-status');
-    const data = await res.json();
+    const { data } = await safeJsonFetch('/api/tg-status');
     if (data.isConnected) {
+      stopQrPolling();
       tgConnStatus.textContent = 'ONLINE (Ready)';
       tgConnStatus.className = 'stat-val text-green';
       if (tgAuthSection) tgAuthSection.style.display = 'none';
+      if (authStep2fa) authStep2fa.style.display = 'none';
       if (tgConnectedSection) {
         tgConnectedSection.style.display = 'block';
         if (connectedPhoneDisplay) {
@@ -136,6 +282,12 @@ async function checkTgStatus() {
       tgConnStatus.className = 'stat-val text-gold';
       if (tgAuthSection) tgAuthSection.style.display = 'block';
       if (tgConnectedSection) tgConnectedSection.style.display = 'none';
+
+      if (data.status === '2fa_required') {
+        show2faPrompt(data.twoFaHint || '');
+      } else if (activeAuthTab === 'qr' && !qrPollTimer) {
+        startQrAuthFlow();
+      }
     }
   } catch (err) {
     tgConnStatus.textContent = 'ERROR';
@@ -147,6 +299,8 @@ async function checkTgStatus() {
 if (tgChangePhoneBtn) {
   tgChangePhoneBtn.addEventListener('click', () => {
     authStepCode.style.display = 'none';
+    if (authStep2fa) authStep2fa.style.display = 'none';
+    if (tgResendCodeBtn) tgResendCodeBtn.style.display = 'none';
     authStepPhone.style.display = 'flex';
     tgSendCodeBtn.disabled = false;
     tgSendCodeBtn.textContent = 'Send Code';
@@ -158,16 +312,19 @@ if (tgChangePhoneBtn) {
 if (copySessionBtn) {
   copySessionBtn.addEventListener('click', async () => {
     try {
-      const res = await fetch('/api/tg-status');
-      const data = await res.json();
+      const { data } = await safeJsonFetch('/api/tg-status');
       if (data.sessionStr) {
-        await navigator.clipboard.writeText(data.sessionStr);
-        showToast('✓ TG_SESSION copied to clipboard! Render Environment Variables me add karein.');
+        try {
+          await navigator.clipboard.writeText(data.sessionStr);
+          showToast('✓ TG_SESSION copied to clipboard! Render Environment Variables me add karein.');
+        } catch (clipErr) {
+          window.prompt('Copy TG_SESSION for Render Environment Variable:', data.sessionStr);
+        }
       } else {
         showToast('Session string not found in status.');
       }
     } catch (e) {
-      showToast('Clipboard copy failed: ' + e.message);
+      showToast('Copy failed: ' + e.message);
     }
   });
 }
@@ -176,12 +333,14 @@ if (copySessionBtn) {
 if (tgLogoutBtn) {
   tgLogoutBtn.addEventListener('click', async () => {
     if (!confirm('Kya aap Telegram session disconnect karna chahte hain?')) return;
+    stopQrPolling();
     try {
-      const res = await fetch('/api/tg-reset', { method: 'POST' });
-      const data = await res.json();
+      const { data } = await safeJsonFetch('/api/tg-reset', { method: 'POST' });
       if (data.ok) {
         showToast('Telegram session reset successful');
         authStepCode.style.display = 'none';
+        if (authStep2fa) authStep2fa.style.display = 'none';
+        if (tgResendCodeBtn) tgResendCodeBtn.style.display = 'none';
         authStepPhone.style.display = 'flex';
         tgSendCodeBtn.disabled = false;
         tgSendCodeBtn.textContent = 'Send Code';
@@ -195,14 +354,13 @@ if (tgLogoutBtn) {
 }
 
 // Handle Send Phone OTP
-tgSendCodeBtn.addEventListener('click', async () => {
+async function handleSendCode() {
   let phone = tgPhoneInp.value.trim();
   if (!phone) {
     showToast('Please enter your phone number with country code (e.g. +91...)');
     return;
   }
 
-  // Pre-normalize phone
   phone = phone.replace(/[\s\-\(\)]/g, '');
   if (!phone.startsWith('+')) {
     if (phone.length === 10) {
@@ -216,42 +374,76 @@ tgSendCodeBtn.addEventListener('click', async () => {
 
   tgSendCodeBtn.disabled = true;
   tgSendCodeBtn.textContent = 'Sending...';
-  authStatusMsg.innerHTML = '<span style="color: #38bdf8;">⏳ Telegram API se OTP request kar rahe hain... Kripya 5-10 second rukiye...</span>';
+  if (authStep2fa) authStep2fa.style.display = 'none';
+  authStatusMsg.innerHTML = '<span style="color: #38bdf8;">⏳ Telegram API se OTP request kar rahe hain... Kripya 5-15 second rukiye...</span>';
 
   try {
-    const res = await fetch('/api/tg-send-code', {
+    const { data } = await safeJsonFetch('/api/tg-send-code', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone })
     });
-    const data = await res.json();
+    if (data.status === 'authenticated' || data.isConnected) {
+      showToast('✓ Already authorized!');
+      checkTgStatus();
+      return;
+    }
     if (data.ok) {
       authStepPhone.style.display = 'none';
       authStepCode.style.display = 'flex';
-      authStatusMsg.innerHTML = '✅ <strong>OTP bhej diya gaya hai!</strong><br>' +
-        '👉 Kripya apna <strong>Telegram App</strong> open karke "Telegram" official message se 5-digit code dekhein (SMS me nahi aayega).';
-      authStatusMsg.style.color = '#4ade80';
-      showToast('OTP sent to Telegram App!');
+      if (tgResendCodeBtn) {
+        tgResendCodeBtn.style.display = data.canResend ? 'inline-block' : 'none';
+      }
+      authStatusMsg.innerHTML = `<span style="color: #4ade80;">${esc(data.message)}</span>`;
+      showToast('OTP request sent!');
       tgOtpInp.focus();
     } else {
       throw new Error(data.error || 'Failed to send OTP');
     }
   } catch (err) {
-    let errMsg = err.message || 'Failed to send OTP';
-    if (errMsg.includes('FLOOD_WAIT') || errMsg.includes('wait of')) {
-      errMsg = '⚠️ Telegram Rate Limit: Telegram ne temporarily limit kiya hai. Kripya thoda wait karke dobara try karein (' + errMsg + ')';
-    } else if (errMsg.includes('PHONE_NUMBER_INVALID')) {
-      errMsg = '❌ Invalid Phone Number! Kripya sahi country code ke sath daalein (e.g. +919876543210)';
-    }
-    authStatusMsg.innerHTML = '<span style="color: #f87171;">' + errMsg + '</span>';
+    authStatusMsg.innerHTML = `<span style="color: #f87171;">❌ ${esc(err.message)}</span>`;
     tgSendCodeBtn.disabled = false;
     tgSendCodeBtn.textContent = 'Send Code';
   }
-});
+}
+
+tgSendCodeBtn.addEventListener('click', handleSendCode);
+if (tgPhoneInp) {
+  tgPhoneInp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSendCode();
+    }
+  });
+}
+
+// Handle Resend OTP
+if (tgResendCodeBtn) {
+  tgResendCodeBtn.addEventListener('click', async () => {
+    tgResendCodeBtn.disabled = true;
+    tgResendCodeBtn.textContent = 'Resending...';
+    authStatusMsg.innerHTML = '<span style="color: #38bdf8;">⏳ Naya OTP request bhej rahe hain...</span>';
+    try {
+      const { data } = await safeJsonFetch('/api/tg-resend-code', { method: 'POST' });
+      if (data.ok) {
+        authStatusMsg.innerHTML = `<span style="color: #4ade80;">${esc(data.message)}</span>`;
+        showToast('OTP resent!');
+      } else {
+        throw new Error(data.error || 'Resend failed');
+      }
+    } catch (err) {
+      authStatusMsg.innerHTML = `<span style="color: #f87171;">❌ ${esc(err.message)}</span>`;
+    } finally {
+      tgResendCodeBtn.disabled = false;
+      tgResendCodeBtn.textContent = 'Resend';
+    }
+  });
+}
 
 // Handle Verify OTP
-tgVerifyCodeBtn.addEventListener('click', async () => {
+async function handleVerifyOtp() {
   const code = tgOtpInp.value.trim();
+  const password = tg2faInp ? tg2faInp.value : '';
   if (!code) {
     showToast('Please enter the OTP code');
     return;
@@ -261,28 +453,124 @@ tgVerifyCodeBtn.addEventListener('click', async () => {
   authStatusMsg.innerHTML = '<span style="color: #38bdf8;">⏳ Telegram servers se verify kar rahe hain...</span>';
 
   try {
-    const res = await fetch('/api/tg-verify-code', {
+    const { data } = await safeJsonFetch('/api/tg-verify-code', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code })
+      body: JSON.stringify({ code, password })
     });
-    const data = await res.json();
     if (data.ok) {
       showToast('✓ Successfully connected Telegram API!');
-      authStatusMsg.innerHTML = '✅ <strong>Connected!</strong> Telegram global keyword scanner ab active hai.';
-      authStatusMsg.style.color = '#4ade80';
-      setTimeout(() => {
-        checkTgStatus();
-      }, 1000);
+      authStatusMsg.innerHTML = '<span style="color: #4ade80;">✅ <strong>Connected!</strong> Telegram global keyword scanner ab active hai.</span>';
+      setTimeout(checkTgStatus, 800);
+    } else if (data.twoFaRequired || data.error === '2FA_PASSWORD_REQUIRED') {
+      show2faPrompt(data.hint || '');
     } else {
       throw new Error(data.error || 'Invalid code');
     }
   } catch (err) {
-    authStatusMsg.innerHTML = '<span style="color: #f87171;">❌ Verification error: ' + err.message + '</span>';
+    authStatusMsg.innerHTML = `<span style="color: #f87171;">❌ Verification error: ${esc(err.message)}</span>`;
+  } finally {
     tgVerifyCodeBtn.disabled = false;
     tgVerifyCodeBtn.textContent = 'Verify & Connect';
   }
-});
+}
+
+tgVerifyCodeBtn.addEventListener('click', handleVerifyOtp);
+if (tgOtpInp) {
+  tgOtpInp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleVerifyOtp();
+    }
+  });
+}
+
+// Handle 2FA Password Submit (Shared for QR + OTP)
+async function handleVerify2fa() {
+  const password = tg2faInp ? tg2faInp.value : '';
+  const code = tgOtpInp ? tgOtpInp.value.trim() : '';
+  if (!password) {
+    showToast('Please enter your 2FA Cloud Password');
+    return;
+  }
+  tgVerify2faBtn.disabled = true;
+  tgVerify2faBtn.textContent = 'Unlocking...';
+  authStatusMsg.innerHTML = '<span style="color: #38bdf8;">⏳ Verifying 2FA password...</span>';
+
+  try {
+    const { data } = await safeJsonFetch('/api/tg-verify-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, password })
+    });
+    if (data.ok) {
+      showToast('✓ 2FA Verified & Connected!');
+      authStatusMsg.innerHTML = '<span style="color: #4ade80;">✅ <strong>Connected!</strong> Telegram global keyword scanner ab active hai.</span>';
+      if (tg2faInp) tg2faInp.value = '';
+      setTimeout(checkTgStatus, 800);
+    } else {
+      throw new Error(data.error || 'Invalid 2FA password');
+    }
+  } catch (err) {
+    authStatusMsg.innerHTML = `<span style="color: #f87171;">❌ ${esc(err.message)}</span>`;
+  } finally {
+    tgVerify2faBtn.disabled = false;
+    tgVerify2faBtn.textContent = 'Unlock & Connect';
+  }
+}
+
+if (tgVerify2faBtn) tgVerify2faBtn.addEventListener('click', handleVerify2fa);
+if (tg2faInp) {
+  tg2faInp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleVerify2fa();
+    }
+  });
+}
+
+// Handle Direct Session Paste Connect
+async function handleSessionConnect() {
+  const session = tgSessionInp ? tgSessionInp.value.trim() : '';
+  if (!session) {
+    showToast('Please paste your TG_SESSION string');
+    return;
+  }
+  tgSessionConnectBtn.disabled = true;
+  tgSessionConnectBtn.textContent = 'Connecting...';
+  authStatusMsg.innerHTML = '<span style="color: #38bdf8;">⏳ Session string verify aur connect kar rahe hain...</span>';
+
+  try {
+    const { data } = await safeJsonFetch('/api/tg-session-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session })
+    });
+    if (data.ok) {
+      showToast('✓ Session connected successfully!');
+      authStatusMsg.innerHTML = '<span style="color: #4ade80;">✅ <strong>Connected via TG_SESSION!</strong></span>';
+      if (tgSessionInp) tgSessionInp.value = '';
+      setTimeout(checkTgStatus, 600);
+    } else {
+      throw new Error(data.error || 'Session connection failed');
+    }
+  } catch (err) {
+    authStatusMsg.innerHTML = `<span style="color: #f87171;">❌ ${esc(err.message)}</span>`;
+  } finally {
+    tgSessionConnectBtn.disabled = false;
+    tgSessionConnectBtn.textContent = 'Connect Session';
+  }
+}
+
+if (tgSessionConnectBtn) tgSessionConnectBtn.addEventListener('click', handleSessionConnect);
+if (tgSessionInp) {
+  tgSessionInp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSessionConnect();
+    }
+  });
+}
 
 // Bulk Search Form Submit
 bulkSearchForm.addEventListener('submit', async (e) => {

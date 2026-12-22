@@ -170,7 +170,67 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 3. API: Verify Telegram Auth Code
+  // 2b. API: Resend Telegram Auth Code
+  if (pathname === '/api/tg-resend-code' && req.method === 'POST') {
+    try {
+      const result = await tgClient.resendAuthCode();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      console.error('[API Resend Code Error]:', err.message);
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 2c. API: Start QR Code Login (Recommended for Render/Cloud)
+  if (pathname === '/api/tg-qr-start' && req.method === 'POST') {
+    try {
+      const result = await tgClient.startQrLogin();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      console.error('[API QR Start Error]:', err.message);
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 2d. API: Poll QR Code Login Status
+  if (pathname === '/api/tg-qr-status' && req.method === 'GET') {
+    try {
+      const result = await tgClient.pollQrLogin();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  // 2e. API: Connect using existing TG_SESSION string
+  if (pathname === '/api/tg-session-login' && req.method === 'POST') {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', async () => {
+      try {
+        const payload = JSON.parse(body || '{}');
+        const result = await tgClient.connectWithSession(payload.session);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        console.error('[API Session Login Error]:', err.message);
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
+  // 3. API: Verify Telegram Auth Code / 2FA Password
   if (pathname === '/api/tg-verify-code' && req.method === 'POST') {
     let body = '';
     req.on('data', chunk => { body += chunk; });
@@ -184,7 +244,12 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify(result));
       } catch (err) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err.message }));
+        res.end(JSON.stringify({
+          ok: false,
+          error: err.message,
+          twoFaRequired: err.message === '2FA_PASSWORD_REQUIRED',
+          hint: err.hint || ''
+        }));
       }
     });
     return;
